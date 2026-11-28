@@ -1,14 +1,15 @@
-"""Imágenes de un video de estudio (22/11/2026): FLUX.1-schnell en Modal (perfil familia, L40S, ~2,5 s por imagen).
+"""Imágenes de un video de estudio (22/11/2026): FLUX.2-klein-4B en Modal desde el 28/11 (antes schnell; klein no deforma
+a los acostados y es más barato: ~1 s por imagen en L40S).
 Uso: modal run img/flux.py --prompts practicas/img/<id>.json --outdir imgs
 El json trae {"estilo": 0-3, "imgs": {clave: escena}}; sale imgs/<n>.png en el mismo orden + imgs/claves.json."""
 import modal, json, os, pathlib, time
 
 app = modal.App("sp777-img")
 vol = modal.Volume.from_name("flux-cache", create_if_missing=True)
-img = (modal.Image.debian_slim(python_version="3.11")
-       .pip_install("torch==2.5.1", "diffusers==0.32.2", "transformers==4.47.1", "accelerate==1.2.1",
-                    "sentencepiece==0.2.0", "protobuf==5.29.2", "huggingface_hub[hf_transfer]==0.27.1")
-       .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HF_HOME": "/cache"}))
+img = (modal.Image.debian_slim(python_version="3.11").apt_install("git")  # klein necesita diffusers de git (28/11)
+       .pip_install("torch", "transformers", "accelerate", "sentencepiece", "protobuf", "peft", "huggingface_hub",
+                    "git+https://github.com/huggingface/diffusers.git@ffd566461df1ab130c46bee8b0131469bcc756ed")
+       .env({"HF_HOME": "/cache"}))
 
 ESTILOS = [  # uno por video, rotando (Matías eligió estos cuatro)
     "Antique hand-painted watercolor and ink book illustration, early 1900s, cream paper, sepia and muted red, fine linework.",
@@ -24,11 +25,11 @@ SEMILLA = int(os.environ.get("SEMILLA", "11"))  # 25/11: otra semilla para rehac
 @app.function(image=img, gpu="L40S", volumes={"/cache": vol}, timeout=900)
 def generar(prompts: list, semilla: int = 11) -> list:
     import torch, io
-    from diffusers import FluxPipeline
-    pipe = FluxPipeline.from_pretrained("unsloth/FLUX.1-schnell", torch_dtype=torch.bfloat16).to("cuda")
+    from diffusers import DiffusionPipeline
+    pipe = DiffusionPipeline.from_pretrained("black-forest-labs/FLUX.2-klein-4B", torch_dtype=torch.bfloat16).to("cuda")
     out = []
     for i, p in enumerate(prompts):
-        im = pipe(p, width=768, height=1344, num_inference_steps=4, guidance_scale=0.0, max_sequence_length=256,
+        im = pipe(prompt=p, width=768, height=1344, num_inference_steps=4, guidance_scale=1.0,
                   generator=torch.Generator("cuda").manual_seed(semilla + i)).images[0]
         b = io.BytesIO(); im.save(b, "PNG"); out.append(b.getvalue())
     return out
