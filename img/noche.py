@@ -107,7 +107,8 @@ for r, ids in list(nube["subir"].items()):
 # 4. aprobados → subir.yml
 aprob = {l[0] for l in lineas(SP / "practicas/nube/aprobados.txt")}
 subiendo = {i for ids in nube["subir"].values() for i in ids}
-listos = sorted(i for i in aprob if i in nube["revisar"] and i not in subiendo)
+orden_ap = [l[0] for l in lineas(SP / "practicas/nube/aprobados.txt")]  # en el orden del archivo
+listos = [i for i in dict.fromkeys(orden_ap) if i in nube["revisar"] and i not in subiendo][:120]  # de a 120: entran en el disco del runner
 
 
 def lanzar(workflow, campos, titulo):
