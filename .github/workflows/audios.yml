@@ -16,7 +16,7 @@ on:
 jobs:
   audios:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 340
     env:
       TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
       CANAL: ${{ secrets.TELEGRAM_CANAL }}
@@ -60,10 +60,13 @@ jobs:
             md="practicas/$id.md"
             t=$(awk '/^\*\*1\. Nombre\*\*/{getline; print; exit}' "$md" | sed 's/\.$//')
             pf=$(head -1 "$md" | sed 's/^# //; s/ (repertorio)$//')
-            r=$($C --form-string chat_id="$CANAL" --form-string title="$t" --form-string performer="$pf" --form-string disable_notification=true -F audio=@"salida/$id.m4a" "$B/sendAudio")
+            for k in 1 2 3 4 5; do  # Telegram limita los mensajes por minuto en el canal: si pide esperar, espera y reintenta
+              r=$($C --form-string chat_id="$CANAL" --form-string title="$t" --form-string performer="$pf" --form-string disable_notification=true -F audio=@"salida/$id.m4a" "$B/sendAudio")
+              w=$(echo "$r" | jq -r '.parameters.retry_after // empty'); [ -z "$w" ] && break; echo "$id: espero $w s"; sleep $((w + 2))
+            done
             [ "$(echo "$r" | jq -r .ok)" = true ] || { echo "$id: falló al subir: $(echo "$r" | jq -c .description)"; continue; }
             jq --arg i "$id" --argjson r "$r" --arg dv "$dv" --arg da "$da" '.[$i]={f: $r.result.audio.file_id, m: $r.result.message_id, video_s: ($dv|tonumber), audio_s: ($da|tonumber)}' salida/audios.json > x && mv x salida/audios.json
-            echo "$id ok (video ${dv%.*} s, audio ${da%.*} s)"; sleep 3
+            echo "$id ok (video ${dv%.*} s, audio ${da%.*} s)"; sleep 4
           done
           echo "$(jq length salida/audios.json) audios subidos"
       - uses: actions/upload-artifact@v4
