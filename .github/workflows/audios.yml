@@ -42,12 +42,21 @@ jobs:
             jq -e --arg i "$id" 'has($i)' practicas/audio/telegram.json > /dev/null && { echo "$id: ya tiene audio"; continue; }
             fid=$(jq -r --arg i "$id" '.[$i].file_id // empty' practicas/telegram.json)
             [ -z "$fid" ] && { echo "$id: sin video"; continue; }
+            rm -f v.mp4 v.tgz voz.flac timeline.json "salida/$id.m4a"
             p=$($C "$B/getFile?file_id=$fid" | jq -r '.result.file_path // empty')
-            [ -z "$p" ] && { echo "$id: no se pudo bajar"; continue; }
-            rm -f v.mp4; $C -o v.mp4 "https://api.telegram.org/file/bot$TELEGRAM_TOKEN/$p"
-            [ -s v.mp4 ] || { echo "$id: no se pudo bajar"; continue; }
-            ffmpeg -v error -y -i v.mp4 -vn -c:a copy "salida/$id.m4a" || ffmpeg -v error -y -i v.mp4 -vn -c:a aac -b:a 128k "salida/$id.m4a"
-            dv=$(ffprobe -v error -show_entries format=duration -of csv=p=0 v.mp4); da=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "salida/$id.m4a")
+            [ -n "$p" ] && $C -o v.mp4 "https://api.telegram.org/file/bot$TELEGRAM_TOKEN/$p"
+            if [ -s v.mp4 ]; then
+              ffmpeg -v error -y -i v.mp4 -vn -c:a copy "salida/$id.m4a" || ffmpeg -v error -y -i v.mp4 -vn -c:a aac -b:a 128k "salida/$id.m4a"
+              dv=$(ffprobe -v error -show_entries format=duration -of csv=p=0 v.mp4)
+            else
+              # el video no se puede bajar (file_id viejo): la voz original guardada (practicas/voces.json, .tgz con voz.flac)
+              vid=$(jq -r --arg i "$id" '.[$i].file_id // empty' practicas/voces.json)
+              p=$([ -n "$vid" ] && $C "$B/getFile?file_id=$vid" | jq -r '.result.file_path // empty')
+              [ -n "$p" ] && $C -o v.tgz "https://api.telegram.org/file/bot$TELEGRAM_TOKEN/$p" && tar xzf v.tgz voz.flac
+              [ -s voz.flac ] || { echo "$id: no se pudo bajar ni el video ni la voz"; continue; }
+              ffmpeg -v error -y -i voz.flac -c:a aac -b:a 128k "salida/$id.m4a"; dv=0; echo "$id: desde la voz guardada"
+            fi
+            da=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "salida/$id.m4a")
             md="practicas/$id.md"
             t=$(awk '/^\*\*1\. Nombre\*\*/{getline; print; exit}' "$md" | sed 's/\.$//')
             pf=$(head -1 "$md" | sed 's/^# //; s/ (repertorio)$//')
