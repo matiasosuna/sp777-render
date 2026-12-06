@@ -1,0 +1,31 @@
+name: juntar-audios
+run-name: juntar audios ${{ inputs.runs }}
+# Junta solo los audios.json de varias corridas de audios.yml (sin bajar los m4a a la Mac) en un artefacto chico.
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: 'ids de corridas de audios.yml, separados por espacio'
+        required: true
+permissions:
+  actions: read
+jobs:
+  juntar:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUNS: ${{ inputs.runs }}
+    steps:
+      - run: |
+          echo '{}' > todo.json
+          for r in $RUNS; do
+            [[ "$r" =~ ^[0-9]+$ ]] || { echo "run inválido"; exit 1; }
+            gh run download "$r" -R "$GITHUB_REPOSITORY" -n audios -D "b/$r" || { echo "$r: sin artefacto"; continue; }
+            jq -s '.[0] * .[1]' todo.json "b/$r/audios.json" > x && mv x todo.json
+            echo "$r: $(jq length b/$r/audios.json)"
+          done
+          echo "total $(jq length todo.json)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audios-json
+          path: todo.json
