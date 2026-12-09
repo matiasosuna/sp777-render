@@ -1,0 +1,73 @@
+name: transcribir
+run-name: transcribir ${{ inputs.ids }}
+# Pasa a texto videos de YouTube guardados en archive.org (canal Psicoquinesis, Matías 9/12/2026: «pasalos a textos»).
+# Un job por video (en paralelo), faster-whisper en CPU, español. Deja <id>.txt y <id>.srt en el artefacto `texto-<id>`.
+on:
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: 'ids de YouTube separados por espacio'
+        required: true
+      modelo:
+        default: medium
+jobs:
+  lista:
+    runs-on: ubuntu-latest
+    outputs:
+      m: ${{ steps.m.outputs.m }}
+    steps:
+      - id: m
+        env:
+          IDS: ${{ inputs.ids }}
+        run: echo "m=$(jq -cn --arg s "$IDS" '$s|split(" ")|map(select(length>0))')" >> "$GITHUB_OUTPUT"
+  texto:
+    needs: lista
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        id: ${{ fromJson(needs.lista.outputs.m) }}
+    steps:
+      - name: bajar de archive.org
+        env:
+          ID: ${{ matrix.id }}
+        run: |
+          [[ "$ID" =~ ^[A-Za-z0-9_-]{11}$ ]] || { echo "id inválido"; exit 1; }
+          for k in 1 2 3 4 5; do
+            curl -sL --retry 3 --retry-delay 20 -o v.mp4 "https://web.archive.org/web/1oe_/http://wayback-fakeurl.archive.org/yt/$ID" && file v.mp4 | grep -qiE 'mp4|iso media' && break
+            echo "intento $k falló"; sleep 60
+          done
+          ls -la v.mp4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null && pip install -q faster-whisper
+      - name: pasar a texto
+        env:
+          ID: ${{ matrix.id }}
+          MODELO: ${{ inputs.modelo }}
+        run: |
+          ffmpeg -v error -y -i v.mp4 -vn -ac 1 -ar 16000 a.wav
+          mkdir -p salida
+          python3 - <<'PY'
+          import os
+          from faster_whisper import WhisperModel
+          i=os.environ["ID"]
+          m=WhisperModel(os.environ["MODELO"], device="cpu", compute_type="int8", cpu_threads=4)
+          segs,info=m.transcribe("a.wav", language="es", vad_filter=True, beam_size=5)
+          def ts(s):
+              h=int(s//3600); mi=int(s%3600//60); se=s%60
+              return f"{h:02d}:{mi:02d}:{se:06.3f}".replace(".",",")
+          txt=[];srt=[]
+          for n,s in enumerate(segs,1):
+              t=s.text.strip(); txt.append(t)
+              srt.append(f"{n}\n{ts(s.start)} --> {ts(s.end)}\n{t}\n")
+              print(f"[{s.start:7.1f}] {t}", flush=True)
+          open(f"salida/{i}.txt","w").write("\n".join(txt)+"\n")
+          open(f"salida/{i}.srt","w").write("\n".join(srt))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: texto-${{ matrix.id }}
+          path: salida/
+          retention-days: 3
