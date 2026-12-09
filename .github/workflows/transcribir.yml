@@ -10,6 +10,9 @@ on:
         required: true
       modelo:
         default: medium
+      vad:
+        description: 'filtro de voz (false si hay música de fondo)'
+        default: 'true'
 jobs:
   lista:
     runs-on: ubuntu-latest
@@ -45,6 +48,7 @@ jobs:
         env:
           ID: ${{ matrix.id }}
           MODELO: ${{ inputs.modelo }}
+          VAD: ${{ inputs.vad }}
         run: |
           ffmpeg -v error -y -i v.mp4 -vn -ac 1 -ar 16000 -f f32le a.raw
           mkdir -p salida
@@ -53,7 +57,7 @@ jobs:
           from faster_whisper import WhisperModel
           i=os.environ["ID"]
           m=WhisperModel(os.environ["MODELO"], device="cpu", compute_type="int8", cpu_threads=4)
-          segs,info=m.transcribe(np.fromfile("a.raw", dtype=np.float32), language="es", vad_filter=True, beam_size=5)
+          segs,info=m.transcribe(np.fromfile("a.raw", dtype=np.float32), language="es", vad_filter=os.environ["VAD"]=="true", beam_size=5)
           def ts(s):
               h=int(s//3600); mi=int(s%3600//60); se=s%60
               return f"{h:02d}:{mi:02d}:{se:06.3f}".replace(".",",")
