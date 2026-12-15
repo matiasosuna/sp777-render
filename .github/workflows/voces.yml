@@ -70,7 +70,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg jq > /dev/null
           pip install -q torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install -q chatterbox-tts
+          pip install -q chatterbox-tts modal  # modal_voz.py lo importa (no se conecta)
       - name: voice
         env:
           REF_ID: ${{ secrets.REF_ID }}
