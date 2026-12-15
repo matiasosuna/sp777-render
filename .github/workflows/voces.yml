@@ -1,0 +1,112 @@
+name: voces
+run-name: voces ${{ inputs.ids }}
+# Repertorio solo audio (Matías 1/12/2026: «el repertorio va a ser audio nomás»; 15/12: «empezá a hacer las voces»).
+# Para cada id con guion (practicas/<id>.md) hace la voz en CPU (misma voz y lógica que modal_voz.py, gratis acá en vez de
+# Modal), la pasa a m4a con volumen parejo y la manda al canal privado como audio. No imprime el guion (este repo es público).
+# Deja audios.json ({id: {f, m, audio_s}}) en el artefacto voz-<id>; en la Mac se suma a practicas/audio/telegram.json.
+on:
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: 'JSON list of practice ids, e.g. ["t10-055","g0159"]'
+        required: true
+      rama:
+        description: 'branch of the private repo with the scripts'
+        default: puente/spiritual-practices-777
+      tanda:
+        description: 'How many ids this run takes; the rest go to a new run when it ends'
+        default: '15'
+permissions: {}
+jobs:
+  tanda:
+    runs-on: ubuntu-latest
+    outputs:
+      estos: ${{ steps.t.outputs.estos }}
+      resto: ${{ steps.t.outputs.resto }}
+    steps:
+      - id: t
+        env:
+          IDS: ${{ inputs.ids }}
+          N: ${{ inputs.tanda }}
+        run: |
+          python3 -c "import json,os;l=json.loads(os.environ['IDS']);n=int(os.environ['N'] or 15);o=open(os.environ['GITHUB_OUTPUT'],'a');o.write('estos='+json.dumps(l[:n])+'\n');o.write('resto='+json.dumps(l[n:])+'\n');print(len(l[:n]),'ahora,',len(l[n:]),'después')"
+  voz:
+    needs: tanda
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 15
+      matrix:
+        id: ${{ fromJSON(needs.tanda.outputs.estos) }}
+    env:
+      ID: ${{ matrix.id }}
+      TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+      TELEGRAM_CANAL_REPERTORIO: ${{ secrets.TELEGRAM_CANAL }}
+      CANAL: ${{ secrets.TELEGRAM_CANAL }}
+    steps:
+      - name: id
+        run: '[[ "$ID" =~ ^[a-z0-9-]+$ ]] || { echo "id inválido"; exit 1; }'
+      - uses: actions/checkout@v4
+        with:
+          repository: matiasosuna/spiritual-practices
+          ref: ${{ inputs.rama }}
+          ssh-key: ${{ secrets.MOTOR_KEY }}
+          persist-credentials: false
+          sparse-checkout: |
+            videos
+            practicas
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface
+            ~/.cache/torch
+          key: voz-v1
+      - name: tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg jq > /dev/null
+          pip install -q torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install -q chatterbox-tts
+      - name: voice
+        env:
+          REF_ID: ${{ secrets.REF_ID }}
+        run: |
+          test -f "practicas/$ID.md" || { echo "$ID: sin guion"; exit 1; }
+          python practicas/telegram.py bajar "$REF_ID" ref.wav
+          python videos/gh_practica.py voz "$ID" ref.wav
+          mkdir -p salida
+          ffmpeg -v error -y -i "videos/out/voz/reel-$ID/voz.wav" -af loudnorm=I=-16:TP=-1.5:LRA=11 -ar 44100 -ac 1 -c:a aac -b:a 80k -movflags +faststart "salida/$ID.m4a"
+      - name: upload
+        run: |
+          B="https://api.telegram.org/bot$TELEGRAM_TOKEN"; C="curl -s --retry 4 --retry-all-errors --retry-delay 5"
+          md="practicas/$ID.md"
+          t=$(awk '/^\*\*1\. Nombre\*\*/{getline; print; exit}' "$md" | sed 's/\.$//')
+          pf=$(head -1 "$md" | sed 's/^# //; s/ (repertorio)$//')
+          for k in 1 2 3 4 5 6; do  # el canal limita los mensajes por minuto: si pide esperar, espera y reintenta
+            r=$($C --form-string chat_id="$CANAL" --form-string title="$t" --form-string performer="$pf" --form-string disable_notification=true -F audio=@"salida/$ID.m4a" "$B/sendAudio")
+            w=$(echo "$r" | jq -r '.parameters.retry_after // empty'); [ -z "$w" ] && break; echo "espero $w s"; sleep $((w + 2 + RANDOM % 5))
+          done
+          [ "$(echo "$r" | jq -r .ok)" = true ] || { echo "falló al subir: $(echo "$r" | jq -c .description)"; exit 1; }
+          da=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "salida/$ID.m4a")
+          jq -n --arg i "$ID" --argjson r "$r" --arg da "$da" '{($i): {f: $r.result.audio.file_id, m: $r.result.message_id, audio_s: ($da|tonumber)}}' > salida/audios.json
+          echo "$ID ok (${da%.*} s)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voz-${{ matrix.id }}
+          path: salida/audios.json
+          retention-days: 7
+  siguiente:
+    needs: [tanda, voz]
+    if: always() && needs.tanda.outputs.resto != '[]' && needs.tanda.outputs.resto != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RESTO: ${{ needs.tanda.outputs.resto }}
+        run: gh workflow run voces.yml -R "$GITHUB_REPOSITORY" -f ids="$RESTO" -f rama="${{ inputs.rama }}" -f tanda=${{ inputs.tanda }}
