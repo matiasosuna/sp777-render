@@ -75,11 +75,16 @@ jobs:
         env:
           REF_ID: ${{ secrets.REF_ID }}
         run: |
+          [ -f "practicas/cia/md/$ID.md" ] && cp "practicas/cia/md/$ID.md" "practicas/$ID.md"  # desclasificados
           test -f "practicas/$ID.md" || { echo "$ID: sin guion"; exit 1; }
           python practicas/telegram.py bajar "$REF_ID" ref.wav
           python videos/gh_practica.py voz "$ID" ref.wav
           mkdir -p salida
           ffmpeg -v error -y -i "videos/out/voz/reel-$ID/voz.wav" -af loudnorm=I=-16:TP=-1.5:LRA=11 -ar 44100 -ac 1 -c:a aac -b:a 80k -movflags +faststart "salida/$ID.m4a"
+      - name: check  # Whisper contra el guion, antes de subir; solo números
+        run: |
+          python -m venv /tmp/oido && /tmp/oido/bin/pip install -q faster-whisper modal numpy requests
+          /tmp/oido/bin/python practicas/cia/oir.py "$ID" "salida/$ID.m4a" "practicas/$ID.md"
       - name: upload
         run: |
           B="https://api.telegram.org/bot$TELEGRAM_TOKEN"; C="curl -s --retry 4 --retry-all-errors --retry-delay 5"
